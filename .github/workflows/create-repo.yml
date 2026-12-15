@@ -11,6 +11,16 @@ on:
         description: "Short description"
         required: false
         type: string
+      team:
+        description: "Team the repo is for. Leave on auto if you are on one team; pick one if you are on more than one."
+        required: false
+        type: choice
+        default: auto
+        # Keep in step with CREATOR_TEAMS below.
+        options:
+          - auto
+          - boosted_developers
+          - boosted_marketing
 
 permissions: {}
 
@@ -20,7 +30,8 @@ jobs:
     environment: repo-creation
     env:
       ORG: ${{ github.repository_owner }}
-      # Teams allowed to run this. What each gets on the new repo is set in 'Grant team access'.
+      # Teams allowed to run this (keep in step with the team input's options).
+      # What each gets on the new repo is set in 'Grant team access'.
       CREATOR_TEAMS: "boosted_developers boosted_marketing"
     steps:
       - name: Get app token
@@ -36,6 +47,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           ACTOR: ${{ github.actor }}
+          CHOSEN: ${{ inputs.team }}
         run: |
           matched=""
           for team in $CREATOR_TEAMS; do
@@ -48,7 +60,21 @@ jobs:
             echo "::error::$ACTOR is not an active member of any of: $CREATOR_TEAMS"
             exit 1
           fi
-          echo "matched=$matched" >> "$GITHUB_OUTPUT"
+          set -- $matched
+          if [ "$CHOSEN" = "auto" ] || [ -z "$CHOSEN" ]; then
+            if [ $# -gt 1 ]; then
+              echo "::error::You are on more than one team ($*). Run it again and pick the team the repo is for under 'Team'."
+              exit 1
+            fi
+            team=$1
+          else
+            case " $matched " in
+              *" $CHOSEN "*) team=$CHOSEN ;;
+              *) echo "::error::$ACTOR is not an active member of $CHOSEN (member of: $*)"; exit 1 ;;
+            esac
+          fi
+          echo "Repo is for team: $team"
+          echo "team=$team" >> "$GITHUB_OUTPUT"
 
       - name: Validate name
         env:
@@ -78,27 +104,25 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           NAME: ${{ inputs.repo_name }}
-          TEAMS: ${{ steps.teams.outputs.matched }}
+          TEAM: ${{ steps.teams.outputs.team }}
         run: |
           grant() {
             gh api --silent -X PUT "orgs/$ORG/teams/$1/repos/$ORG/$NAME" -f permission="$2"
             echo "Granted $1 $2 on $NAME"
           }
-          # Access depends on which creator team the requester is in
-          for team in $TEAMS; do
-            case "$team" in
-              boosted_marketing)
-                grant boosted_marketing push
-                ;;
-              boosted_developers)
-                grant boosted_developers push
-                grant boosted pull
-                ;;
-            esac
-          done
+          # Access depends on the team the repo is for
+          case "$TEAM" in
+            boosted_marketing)
+              grant boosted_marketing push
+              ;;
+            boosted_developers)
+              grant boosted_developers push
+              grant boosted pull
+              ;;
+          esac
 
       - name: Add repo to developers runner group
-        if: contains(steps.teams.outputs.matched, 'boosted_developers')
+        if: steps.teams.outputs.team == 'boosted_developers'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           NAME: ${{ inputs.repo_name }}
