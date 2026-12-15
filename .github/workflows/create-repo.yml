@@ -49,6 +49,12 @@ jobs:
           ACTOR: ${{ github.actor }}
           CHOSEN: ${{ inputs.team }}
         run: |
+          # Shows the reason at the top of the run page, not only in the step log.
+          stop() {
+            echo "::error::$1"
+            printf '### Repo not created\n\n%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
           matched=""
           for team in $CREATOR_TEAMS; do
             state=$(gh api "orgs/$ORG/teams/$team/memberships/$ACTOR" --jq .state 2>/dev/null || true)
@@ -57,20 +63,18 @@ jobs:
             fi
           done
           if [ -z "$matched" ]; then
-            echo "::error::$ACTOR is not an active member of any of: $CREATOR_TEAMS"
-            exit 1
+            stop "$ACTOR is not on any team that can create repos ($CREATOR_TEAMS). Ask an org owner to add you to one."
           fi
           set -- $matched
           if [ "$CHOSEN" = "auto" ] || [ -z "$CHOSEN" ]; then
             if [ $# -gt 1 ]; then
-              echo "::error::You are on more than one team ($*). Run it again and pick the team the repo is for under 'Team'."
-              exit 1
+              stop "You are on more than one team ($*). Run it again and pick the team the repo is for under Team."
             fi
             team=$1
           else
             case " $matched " in
               *" $CHOSEN "*) team=$CHOSEN ;;
-              *) echo "::error::$ACTOR is not an active member of $CHOSEN (member of: $*)"; exit 1 ;;
+              *) stop "You are not on $CHOSEN. Run it again with Team set to auto, or to a team you are on: $*." ;;
             esac
           fi
           echo "Repo is for team: $team"
@@ -81,7 +85,9 @@ jobs:
           NAME: ${{ inputs.repo_name }}
         run: |
           if ! [[ "$NAME" =~ ^[a-z0-9][a-z0-9._-]{0,99}$ ]]; then
-            echo "::error::Invalid repo name: $NAME"
+            msg="\"$NAME\" is not a valid repo name. Use lowercase letters, numbers, - . and _, starting with a letter or number, up to 100 characters."
+            echo "::error::$msg"
+            printf '### Repo not created\n\n%s\n' "$msg" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
 
