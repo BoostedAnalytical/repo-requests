@@ -82,13 +82,22 @@ jobs:
 
       - name: Validate name
         env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           NAME: ${{ inputs.repo_name }}
         run: |
-          if ! [[ "$NAME" =~ ^[a-z0-9][a-z0-9._-]{0,99}$ ]]; then
-            msg="\"$NAME\" is not a valid repo name. Use lowercase letters, numbers, - . and _, starting with a letter or number, up to 100 characters."
-            echo "::error::$msg"
-            printf '### Repo not created\n\n%s\n' "$msg" >> "$GITHUB_STEP_SUMMARY"
+          stop() {
+            echo "::error::$1"
+            printf '### Repo not created\n\n%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
             exit 1
+          }
+          if ! [[ "$NAME" =~ ^[a-z0-9][a-z0-9._-]{0,99}$ ]]; then
+            stop "\"$NAME\" is not a valid repo name. Use lowercase letters, numbers, - . and _, starting with a letter or number, up to 100 characters."
+          fi
+          # Lookup ignores case. Only a 404 means the name is free.
+          if existing=$(gh api "repos/$ORG/$NAME" --jq .full_name 2>"$RUNNER_TEMP/err.txt"); then
+            stop "$existing already exists. Pick another name."
+          elif ! grep -q "HTTP 404" "$RUNNER_TEMP/err.txt"; then
+            stop "Could not check whether $ORG/$NAME already exists: $(tail -1 "$RUNNER_TEMP/err.txt"). Try again in a few minutes."
           fi
 
       - name: Create repository
